@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>숙제 확인 AI</title>
+<style>
+  :root { --ok:#16a34a; --bad:#dc2626; --unk:#d97706; --bg:#0f172a; --card:#1e293b; --tx:#e2e8f0; --mut:#94a3b8; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:-apple-system,"Apple SD Gothic Neo","Malgun Gothic","Segoe UI",sans-serif; background:var(--bg); color:var(--tx); }
+  header { display:flex; align-items:center; justify-content:space-between; padding:12px 20px; border-bottom:1px solid #334155; }
+  header h1 { font-size:18px; margin:0; }
+  button { background:#3b82f6; color:#fff; border:0; border-radius:8px; padding:8px 14px; font-size:14px; cursor:pointer; }
+  button.ghost { background:#334155; }
+  main { display:grid; grid-template-columns:1.2fr 1fr; gap:16px; padding:16px 20px; height:calc(100vh - 56px); }
+  @media (max-width:800px){ main{ grid-template-columns:1fr; height:auto; } }
+  .cam { position:relative; background:#000; border-radius:12px; overflow:hidden; align-self:start; }
+  video { width:100%; display:block; transform-origin:center; }
+  #badge { position:absolute; top:12px; left:12px; padding:6px 12px; border-radius:20px; font-size:14px; font-weight:600; background:#334155cc; }
+  #badge.busy { background:#2563ebcc; }
+  #overall { position:absolute; right:12px; top:12px; font-size:44px; text-shadow:0 2px 8px #000; }
+  .panel { background:var(--card); border-radius:12px; padding:14px; overflow:auto; max-height:calc(100vh - 92px); }
+  .item { display:flex; gap:10px; padding:10px; border-radius:10px; margin-bottom:8px; background:#0f172a; border-left:5px solid var(--mut); }
+  .item.ok { border-color:var(--ok); } .item.bad { border-color:var(--bad); } .item.unk { border-color:var(--unk); }
+  .mark { font-size:18px; line-height:1; }
+  .ans { font-size:18px; font-weight:800; line-height:1.25; margin-top:6px; word-break:break-word; }
+  sub, sup { font-size:.6em; line-height:0; } sub { vertical-align:sub; } sup { vertical-align:super; }
+  .ans.ok { color:#4ade80; } .ans.bad { color:#fb7185; } .ans.unk { color:#fcd34d; }
+  .ans small { font-size:11px; font-weight:500; color:var(--mut); margin-right:8px; }
+  .ans.long { font-size:14px; font-weight:700; line-height:1.5; }
+  .ans.pairs { white-space:pre-line; }
+  .chip { font-size:11px; font-weight:600; padding:1px 7px; border-radius:10px; background:#7c3aed; color:#fff; vertical-align:middle; }
+  .chip.guess { background:#b45309; }
+  details.raw { margin-top:6px; } details.raw summary { font-size:12px; color:var(--mut); cursor:pointer; }
+  .seen { display:inline-block; margin-top:6px; padding:2px 9px; border-radius:12px; font-size:12px; background:#1d4ed8; color:#fff; }
+  @keyframes flash { 0%{ box-shadow:0 0 0 0 #60a5fa; background:#1e3a8a; } 100%{ box-shadow:0 0 0 14px #60a5fa00; background:#0f172a; } }
+  .item.flash { animation:flash 1s ease-out; }
+  .q { font-weight:600; font-size:13px; } .sub { color:var(--mut); font-size:11px; margin-top:3px; }
+  .hint { color:var(--mut); font-size:14px; line-height:1.6; }
+  dialog { background:var(--card); color:var(--tx); border:1px solid #475569; border-radius:12px; width:min(460px,92vw); }
+  dialog input, dialog select { width:100%; padding:8px; margin:6px 0 12px; border-radius:6px; border:1px solid #475569; background:#0f172a; color:var(--tx); }
+  label { font-size:13px; color:var(--mut); }
+  .row { display:flex; gap:8px; justify-content:flex-end; }
+  .err { color:#fca5a5; font-size:14px; margin-top:8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>📝 숙제 확인 AI</h1>
+  <div><label style="font-size:13px;color:#94a3b8;margin-right:6px">확대 <span id="zv">1</span>x <input type="range" id="zoom" min="1" max="4" step="0.25" value="1" style="vertical-align:middle;width:90px"></label><select id="camSel" title="카메라 선택" style="background:#334155;color:#e2e8f0;border:0;border-radius:8px;padding:8px;max-width:260px;margin-right:8px"></select><button class="ghost" id="settingsBtn">설정</button></div>
+</header>
+<main>
+  <section class="cam">
+    <video id="video" autoplay playsinline muted></video>
+    <div id="badge">Camera starting…</div>
+    <div id="overall"></div>
+  </section>
+  <section class="panel" id="panel">
+    <div class="hint" id="hint">Show your homework to the camera.<br>Answers appear automatically for each question (✅ correct / ❌ wrong / 💡 not answered yet).<br>Larger, sharper text on a bright page works best.</div>
+    <div style="text-align:right"><button class="ghost" id="clearBtn" style="display:none;margin-bottom:8px" onclick="clearAll()">Clear list</button></div>
+    <div id="results"></div>
+    <details id="aiview" style="margin-top:10px;display:none"><summary style="font-size:12px;color:#94a3b8;cursor:pointer">What the AI saw (check the picture is clear)</summary><img id="aiimg" style="width:100%;border-radius:8px;margin-top:6px"></details>
+    <div class="hint" id="notice" style="color:#fbbf24;margin-top:8px"></div>
+    <div class="err" id="err"></div>
+  </section>
+</main>
+
+<dialog id="dlg">
+  <form method="dialog" id="form">
+    <label>API 키 – ChatGPT(OpenAI) 또는 Claude 키 (이 브라우저에만 저장돼요)</label>
+    <input type="password" id="key" placeholder="sk-ant-..." autocomplete="off">
+    <label>모델 (OpenAI 키면 gpt-4o 권장, Claude 키면 claude-sonnet-5-5)</label>
+    <input type="text" id="model" value="gpt-4o">
+    <label>학년/과목 (선택, 정확도에 도움돼요)</label>
+    <input type="text" id="ctx" placeholder="예: 초5 수학">
+    <label style="display:block;margin-bottom:12px"><input type="checkbox" id="precise" style="width:auto;margin:0 6px 0 0"> 정밀 읽기 (멀리 있는 작은 글씨용 · 사진을 3장 보내서 비용이 조금 더 들어요)</label>
+    <label>⌚ 애플워치 알림 (ntfy 주제 이름 · 비워 두면 꺼짐)</label>
+    <input type="text" id="topic" placeholder="예: hw-3fa9c1..." autocomplete="off">
+    <div class="row" style="justify-content:flex-start;margin-bottom:12px">
+      <button type="button" class="ghost" id="genTopic">새 비밀 이름 만들기</button>
+      <button type="button" class="ghost" id="testPush">알림 테스트</button>
+    </div>
+    <div class="hint" id="pushMsg" style="font-size:12px;margin-bottom:10px"></div>
+    <div class="row">
+      <button class="ghost" value="cancel">닫기</button>
+      <button id="save" value="ok">저장</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+const $ = id => document.getElementById(id);
+const video = $('video'), badge = $('badge');
+const cfg = {
+  key: localStorage.getItem('hw_key') || '',
+  model: localStorage.getItem('hw_model') || 'gpt-4o',
+  ctx: localStorage.getItem('hw_ctx') || '',
+  topic: localStorage.getItem('hw_topic') || '',
+  precise: localStorage.getItem('hw_precise') !== '0'
+};
+$('key').value = cfg.key; $('model').value = cfg.model; $('ctx').value = cfg.ctx; $('topic').value = cfg.topic; $('precise').checked = cfg.precise;
+$('settingsBtn').onclick = () => $('dlg').showModal();
+$('form').addEventListener('submit', e => {
+  if (e.submitter && e.submitter.value === 'ok') {
+    cfg.key = $('key').value.trim(); cfg.model = $('model').value.trim() || 'gpt-4o'; cfg.ctx = $('ctx').value.trim(); cfg.topic = $('topic').value.trim().replace(/[^A-Za-z0-9_-]/g, '');
+    localStorage.setItem('hw_topic', cfg.topic); cfg.precise = $('precise').checked; localStorage.setItem('hw_precise', cfg.precise ? '1' : '0');
+    localStorage.setItem('hw_key', cfg.key); localStorage.setItem('hw_model', cfg.model); localStorage.setItem('hw_ctx', cfg.ctx);
+    setBadge(cfg.key ? 'Ready – show your paper' : 'Set your API key');
+  }
+});
+
+function setBadge(t, busy) { badge.textContent = t; badge.classList.toggle('busy', !!busy); }
+
+// 작은 흑백 썸네일로 화면 변화 감지
+const small = document.createElement('canvas'); small.width = 48; small.height = 36;
+const sctx = small.getContext('2d', { willReadFrequently: true });
+function thumb() {
+  if (small.width !== 96) { small.width = 96; small.height = 72; }
+  sctx.imageSmoothingQuality = 'high';
+  const sw = video.videoWidth / zoom, sh = video.videoHeight / zoom; // 확대한 영역만 비교
+  sctx.drawImage(video, (video.videoWidth - sw) / 2, (video.videoHeight - sh) / 2, sw, sh, 0, 0, 96, 72);
+  const d = sctx.getImageData(0, 0, 96, 72).data, g = new Float32Array(96 * 72);
+  for (let i = 0; i < g.length; i++) g[i] = (d[i*4] + d[i*4+1] + d[i*4+2]) / 3;
+  return g;
+}
+function diff(a, b) { if (!a || !b) return 999; let s = 0; for (let i = 0; i < a.length; i++) s += Math.abs(a[i] - b[i]); return s / a.length; }
+// 새 문제인지 판단: 조금 흔들리거나 밝기가 바뀐 건 무시하고, 위치를 맞춰도 달라진 점의 비율(%)
+function changedPct(a, b) {
+  if (!a || !b) return 100;
+  let ma = 0, mb = 0;
+  for (let i = 0; i < a.length; i++) { ma += a[i]; mb += b[i]; }
+  ma /= a.length; mb /= b.length;
+  let best = 100;
+  for (let sy = -4; sy <= 4; sy++) for (let sx = -4; sx <= 4; sx++) {
+    let n = 0;
+    for (let y = 5; y < 67; y++) for (let x = 5; x < 91; x++) {
+      const v = a[y * 96 + x] - ma; let lo = 1e9, hi = -1e9;
+      for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) { const w = b[(y + sy + j) * 96 + x + sx + k] - mb; if (w < lo) lo = w; if (w > hi) hi = w; }
+      if (v < lo - 20 || v > hi + 20) n++;
+    }
+    best = Math.min(best, n / (62 * 86) * 100);
+  }
+  return best;
+}
+
+function sharpness(c) { // 라플라시안 분산: 클수록 선명
+  const w = 320, h = Math.round(c.height * w / c.width), t = document.createElement('canvas'); t.width = w; t.height = h;
+  const x = t.getContext('2d', { willReadFrequently: true }); x.drawImage(c, 0, 0, w, h);
+  const d = x.getImageData(0, 0, w, h).data, g = new Float32Array(w * h);
+  for (let i = 0; i < g.length; i++) g[i] = d[i*4] * 0.3 + d[i*4+1] * 0.59 + d[i*4+2] * 0.11;
+  let sum = 0, sq = 0, n = 0;
+  for (let y = 1; y < h - 1; y++) for (let k = 1; k < w - 1; k++) { const i = y * w + k, l = 4 * g[i] - g[i-1] - g[i+1] - g[i-w] - g[i+w]; sum += l; sq += l * l; n++; }
+  return sq / n - (sum / n) ** 2;
+}
+let zoom = parseFloat(localStorage.getItem('hw_zoom') || '1');
+function rawFrame() { // 확대한 영역을 카메라 원본 해상도 그대로 잘라 냄
+  const vw = video.videoWidth, vh = video.videoHeight, sw = vw / zoom, sh = vh / zoom;
+  const c = document.createElement('canvas'); c.width = Math.round(sw); c.height = Math.round(sh);
+  const x = c.getContext('2d'); x.filter = 'contrast(1.25) brightness(1.05)';
+  x.drawImage(video, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, c.width, c.height);
+  return c;
+}
+function toB64(src, sx, sw, outW) { // src의 가로 sx~sx+sw 부분을 outW 폭으로 만들어 JPEG로
+  const outH = Math.round(src.height * outW / sw), c = document.createElement('canvas'); c.width = outW; c.height = outH;
+  const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(src, sx, 0, sw, src.height, 0, 0, outW, outH);
+  return c.toDataURL('image/jpeg', 0.92).split(',')[1];
+}
+async function snapshot() { // 여러 장 중 가장 선명한 한 장 → 전체 + (정밀 모드면) 왼쪽/오른쪽 확대본
+  let best = null, bs = -1;
+  for (let i = 0; i < 4; i++) {
+    const c = rawFrame(), sc = sharpness(c);
+    if (sc > bs) { bs = sc; best = c; }
+    if (i < 3) await new Promise(r => setTimeout(r, 150));
+  }
+  const W = best.width, big = Math.min(2048, Math.max(W, 1568));
+  const imgs = [toB64(best, 0, W, Math.min(2048, Math.max(W, 1568)))];
+  if (cfg.precise) { // 글씨가 작아도 읽히도록 겹치게 둘로 나눠 각각 확대
+    const tw = Math.round(W * 0.56);
+    imgs.push(toB64(best, 0, tw, 1568), toB64(best, W - tw, tw, 1568));
+  }
+  return imgs;
+}
+
+const PROMPT = () => `카메라로 찍은 사진이야.${cfg.precise ? ' 이미지가 3장 오는데, 첫 장은 전체, 나머지 두 장은 같은 사진의 왼쪽/오른쪽 확대본이야(가운데는 겹쳐). 작은 글씨는 확대본에서 읽고, 겹친 부분의 같은 문제는 한 번만 적어.' : ''} ${cfg.ctx ? '(학년/과목: ' + cfg.ctx + ')' : ''}
+중요: JSON의 모든 문자열 값(ask, read, student_answer, correct_answer, note, words의 w와 m, passages, vocab)은 반드시 영어로만 써. 한국어(한글)는 한 글자도 쓰지 마. 사진 속 문제나 학생 답이 한국어여도 영어로 번역해서 적어. 설명(note)과 단어 뜻(m)도 영어로.
+너는 숙제 정답 도우미야. 사진에서 학생이 풀어야 하는 "진짜 문제"만 찾아서 답해줘. 군더더기 없이.
+규칙:
+0. 폰·모니터 화면을 찍은 사진일 수 있어. 화면 위의 앱 UI(상단 바, 진행 표시줄 '4 / 5', 힌트 보기, 뒤로/다음 버튼, 검색창, 시계, 배경에 비치는 글자)는 전부 무시하고 퀴즈 문제 본문과 보기만 읽어. 진행 표시 '4 / 5'는 4번 문제라는 뜻이야. 화면에 이미 초록색 표시나 정답 설명이 떠 있어도 그걸 믿지 말고 네가 직접 풀어서 답해. 화면에 비친 모아레나 반사 때문에 글자가 깨져 보이면 문맥으로 복원해.
+0-1. 화학 반응식은 정확히 읽어: 화살표(→, ⇌ 평형 화살표), 상태 기호 (g) (l) (s) (aq), 계수, 아래 첨자(N₂, H₂, NH₃), 'heat' 같은 항을 하나도 빠뜨리지 마. 평형·발열·흡열 문제는 르 샤틀리에 원리로 풀어.
+1. 제목, 안내문, 설명 문구, 광고, 사이트 이름은 문제가 아니야. items에 넣지 마. 보기(A, B, C…)도 따로 항목으로 만들지 말고 그 문제 안에 포함해.
+2. 문제 하나에 items 항목 하나. q에는 문제 번호만 적어(예: "2").
+3. ask: 이 문제가 무엇을 묻는지 영어로 한 줄 요약(10단어 이내). 예: "Which has the highest boiling point?"
+4. type: 보기 고르기는 "choice", 짝짓기(match, 드래그해서 연결하기)·순서 배열·분류는 "matching", 짧은 답은 "short", 서술형은 "essay".
+4-1. "matching"은 문제 전체를 items 하나로 해. correct_answer에는 왼쪽 항목(또는 빈칸)마다 한 줄씩 "word → definition" 형식으로 줄바꿈(\\n)해서 모두 적어(화면 순서 그대로, 정의는 원문 그대로). 정의 보기가 더 많으면 남는 것은 쓰지 마. 줄 순서는 반드시 왼쪽 항목이 화면에 놓인 순서(위에서 아래)를 그대로 따라. 보기(오른쪽/아래) 순서나 알파벳 순서로 바꾸지 마. 순서 배열은 "1. …" 줄로, 분류는 "group → items" 줄로 적어.
+5. correct_answer: 보기가 다 보이면 보기에 있는 것만 골라 글자와 내용을 적어(예: "E. H₂O"). 보기에 없는 답을 지어내지 마. 보기나 문제 일부가 안 보이거나 잘려도 포기하지 말고, 보이는 질문만으로 가장 가능성 높은 정답을 유추해서 적어(보기 글자는 모르면 내용만). 유추했거나 조금이라도 확신이 낮으면 guess를 true로 하고(화면에 '확실하지 않음'으로 표시돼), 확실할 때만 false로 해. short는 답만 간단히. essay는 모범 답안을 핵심만 2~4문장으로.
+6. 서술형에 학생이 쓴 답이 있으면 student_answer에 옮겨 적고, 핵심이 맞으면 "correct", 일부만 맞으면 "partial", 틀리면 "wrong"으로 하고 note에 빠진 핵심이나 고칠 점을 한 줄로 적어. 안 썼으면 "unanswered".
+7. status: "correct" | "wrong" | "partial" | "unanswered"(아직 안 적음) | "unreadable"(질문 자체를 한 글자도 못 읽음). 답이 안 보여도 질문을 읽었으면 유추해서 답하고 unreadable로 하지 마. student_answer는 학생이 적은 그대로, 없으면 "".
+8. read에는 문제 원문을 보기까지 그대로 옮겨 적어. 먼저 읽고 나서 풀어. 글씨가 흐려도 글자 모양과 문맥으로 최대한 추론해서 읽고, 추측했으면 note에 "흐려서 추정"이라고 적어. 학생의 손글씨 숫자 1/7, 0/6, 5/S는 문맥으로 판단하고 확신이 없으면 unreadable.
+9. 긴 글(지문)이 있으면 passages에 처음부터 끝까지 그대로 옮기고, 그 지문의 문제는 지문을 근거로 풀어.
+10. words: 학생이 모를 만한 핵심 단어만 문제당 최대 2개, 지문은 vocab에 최대 5개. {"w":"word","m":"simple English meaning"}. 제목·사이트·안내문의 단어와 쉬운 단어는 넣지 말고, 없으면 빈 배열.
+11. 화학식·수식의 아래 첨자와 위 첨자는 크기 차이가 중요해. 계수(2H₂O의 앞 2)와 아래 첨자(H₂O의 2), 지수(x²), 이온 전하(Fe³⁺)를 구분해서 ₂ ² 같은 유니코드나 _2 ^2 표기로 모든 필드에 적어. C6H12O6처럼 납작하게 쓰지 마.
+12. note는 틀렸거나 풀이가 꼭 필요할 때만 한 줄. 아니면 "". 문제가 하나도 안 보이면 items는 [].
+반드시 아래 JSON만 출력해 (설명, 코드블록 금지). 모든 값은 영어로만 (No Korean):
+{"passages":[""],"vocab":[{"w":"","m":""}],"items":[{"q":"","ask":"","type":"choice|matching|short|essay","read":"","student_answer":"","status":"correct|wrong|partial|unanswered|unreadable","correct_answer":"","guess":false,"note":"","words":[{"w":"","m":""}]}]}`;
+
+let busy = false, lastSent = null, prev = null, stableCount = 0, lastRun = 0, tries = 0, needMore = false;
+
+async function check() {
+  busy = true; setBadge('Checking…', true); $('err').textContent = '';
+  try {
+    const isClaude = cfg.key.startsWith('sk-ant');
+    const imgs = await snapshot();
+    $('aiimg').src = 'data:image/jpeg;base64,' + imgs[0]; $('aiview').style.display = '';
+    let txt;
+    if (isClaude) {
+      const res = await fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-api-key': cfg.key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
+        body: JSON.stringify({ model: /^claude/.test(cfg.model) ? cfg.model : 'claude-sonnet-5-5', max_tokens: 4000,
+          messages: [{ role: 'user', content: [
+            ...imgs.map(d => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: d } })),
+            { type: 'text', text: PROMPT() } ] }] })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error?.message || ('HTTP ' + res.status));
+      txt = data.content.map(b => b.text || '').join('');
+    } else {
+      const res = await fetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'authorization': 'Bearer ' + cfg.key },
+        body: JSON.stringify({ model: /^claude/.test(cfg.model) ? 'gpt-4o' : cfg.model, max_tokens: 4000,
+          response_format: { type: 'json_object' },
+          messages: [{ role: 'user', content: [
+            { type: 'text', text: PROMPT() },
+            ...imgs.map(d => ({ type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + d, detail: 'high' } })) ] }] })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error?.message || ('HTTP ' + res.status));
+      txt = data.choices[0].message.content;
+    }
+    const json = JSON.parse(txt.slice(txt.indexOf('{'), txt.lastIndexOf('}') + 1));
+    render(json.items || [], json.passages || [], json.vocab || []);
+    needMore = (json.items || []).some(it => it.guess || it.status === 'unreadable');
+    setBadge(needMore && tries < 3 ? 'Not sure – rechecking (' + tries + '/3)' : 'Done – waiting for a new question (click video or Space to recheck)');
+  } catch (e) {
+    $('err').textContent = 'Error: ' + e.message;
+    setBadge('Error');
+  } finally { busy = false; }
+}
+
+const store = new Map(), pstore = new Map(), vstore = new Map();
+const norm = t => String(t || '').replace(/[×✕✖＊*]/g, 'x').replace(/÷/g, '/').replace(/＝/g, '=').replace(/＋/g, '+').replace(/[\s.,。、·]/g, '').toLowerCase();
+function bigrams(t) { const g = new Set(); for (let i = 0; i < t.length - 1; i++) g.add(t.slice(i, i + 2)); return g; }
+function sim(a, b) { a = norm(a); b = norm(b); if (!a || !b) return 0; if (a === b) return 1; const A = bigrams(a), B = bigrams(b); if (!A.size || !B.size) return 0; let n = 0; A.forEach(x => { if (B.has(x)) n++; }); return n / (A.size + B.size - n); }
+function findMatch(map, text, q) {
+  // 1) 같은 문제 번호가 최근(2분 안)에 있었으면 같은 문제로 본다 (AI가 같은 문제를 다르게 읽어도 한 칸만)
+  if (q) {
+    let best = null, bs = -1;
+    for (const [k, v] of map) {
+      if (typeof v === 'string' || norm(v.q) !== norm(q) || Date.now() - (v.t || 0) > 120000) continue;
+      const sc = sim(text, v.read || v.q); if (sc > bs) { bs = sc; best = k; }
+    }
+    if (best !== null) return best;
+  }
+  // 2) 번호가 없거나 오래됐으면 글이 비슷한 것끼리
+  let best = null, bs = 0;
+  for (const [k, v] of map) {
+    const sc = sim(text, typeof v === 'string' ? v : (v.read || v.q));
+    const sameQ = q && typeof v !== 'string' && norm(v.q) === norm(q);
+    if ((sc >= 0.7 || (sameQ && sc >= 0.25)) && sc >= bs) { best = k; bs = sc; }
+  }
+  return best;
+}
+let uid = 0, flashKeys = new Set();
+function render(items, passages = [], vocab = []) {
+  const before = JSON.stringify([[...store], [...pstore], [...vstore]]);
+  let added = 0; flashKeys = new Set();
+  vocab.forEach(v => { if (v && v.w && !vstore.has(v.w)) { vstore.set(v.w, v.m); added++; } });
+  passages.filter(Boolean).forEach(t => { const k = findMatch(pstore, t); if (k === null) { pstore.set('p' + (++uid), t); added++; } else if (t.length > pstore.get(k).length) pstore.set(k, t); });
+  items = items.filter(it => it && (it.correct_answer || it.student_answer || it.status === 'unreadable'));
+  items.forEach(it => {
+    const text = it.read || it.q; if (!text) return;
+    const k = findMatch(store, text, it.q);
+    if (k === null) { store.set('q' + (++uid), { ...it, seen: 1, t: Date.now() }); flashKeys.add('q' + uid); added++; }
+    else {
+      const old = store.get(k), same = sim(it.read || it.q, old.read || old.q);
+      // 한 번 확실하게 준 답은 고정. 확실하지 않았던 답만 새 답으로 바꿈
+      if (same >= 0.25 && old.correct_answer && !old.guess && old.status !== 'unreadable') { // 번호가 같아도 내용이 완전히 다르면 새 문제로 보고 바꿈
+        const wrote = it.student_answer && it.student_answer !== old.student_answer; // 학생이 새로 쓴 답은 반영
+        store.set(k, { ...old, ...(wrote ? { student_answer: it.student_answer, status: it.status, note: it.note } : {}), seen: (old.seen || 1) + 1, t: Date.now() });
+      }
+      else store.set(k, { ...it, read: same >= 0.5 ? (old.read || it.read) : it.read, seen: (old.seen || 1) + 1, t: Date.now() });
+      flashKeys.add(k);
+    }
+  });
+  pushChanges();
+  const changed = before !== JSON.stringify([[...store], [...pstore], [...vstore]]);
+  if (changed) draw();
+  const nothing = !items.length && !passages.length;
+  $('notice').textContent = nothing ? '⚠️ No question found in view (the list above is kept)' : '';
+  if (added) document.querySelector('.item.flash, #results > :last-child')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+
+// ===== 애플워치(아이폰 알림) 전송: ntfy =====
+const sentSig = new Map();
+function toPlain(t) { // 화학식·지수를 알림용 유니코드(₂ ²)로
+  return fmt(t)
+    .replace(/<sub>(.*?)<\/sub>/g, (_, x) => [...x].map(c => SUB[SUBN.indexOf(c)] || c).join(''))
+    .replace(/<sup>(.*?)<\/sup>/g, (_, x) => [...x].map(c => SUP[SUPN.indexOf(c)] || c).join(''))
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+}
+async function ntfy(title, message) {
+  const res = await fetch('https://ntfy.sh/', { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ topic: cfg.topic, title, message: message.slice(0, 900), priority: 4, tags: ['pencil2'] }) });
+  if (!res.ok) throw new Error('알림 서버 오류 ' + res.status);
+}
+function pushChanges() {
+  const lines = [];
+  for (const [k, it] of store) {
+    if (it.guess) continue; // 확실하지 않은 답은 알림 안 보냄 (확실해지면 그때 보냄)
+    const sig = [it.status, it.correct_answer, it.student_answer].join('|');
+    if (sentSig.get(k) === sig) continue;
+    sentSig.set(k, sig);
+    if (!cfg.topic) continue; // 꺼져 있으면 기록만
+    const st = it.status, icon = { correct: '✅', wrong: '❌', partial: '🔶', unreadable: '❓' }[st] || '💡';
+    if (st === 'unreadable' && !it.correct_answer) continue;
+    let ans = toPlain(it.correct_answer || '?'); if (ans.length > 160) ans = ans.slice(0, 160) + '…';
+    let l = icon + ' ' + toPlain(it.q) + (it.ask ? ' ' + toPlain(it.ask) : '') + '\n   ' + (it.type === 'essay' ? 'Model answer: ' : 'Answer: ') + ans;
+    if (st === 'wrong' && it.student_answer && it.type !== 'essay') l += '  (yours: ' + toPlain(it.student_answer) + ')';
+    lines.push(l);
+  }
+  if (lines.length) ntfy('Homework answers (' + lines.length + ')', lines.join('\n')).catch(e => { $('err').textContent = 'Watch alert failed: ' + e.message; });
+}
+$('genTopic').onclick = () => { const a = new Uint8Array(12); crypto.getRandomValues(a); $('topic').value = 'hw-' + [...a].map(b => b.toString(16).padStart(2, '0')).join(''); $('pushMsg').textContent = '이 이름을 아이폰 ntfy 앱에서 "구독(+)"하세요. 이름을 아는 사람만 알림을 볼 수 있으니 남에게 알려주지 마세요.'; };
+$('testPush').onclick = async () => {
+  const tp = $('topic').value.trim().replace(/[^A-Za-z0-9_-]/g, ''); if (!tp) { $('pushMsg').textContent = '먼저 주제 이름을 만들어 주세요.'; return; }
+  cfg.topic = tp; try { await ntfy('숙제 확인 AI', '✅ Test notification. If you see this on your watch, it works!'); $('pushMsg').textContent = '테스트 알림을 보냈어요. 아이폰/워치를 확인하세요.'; } catch (e) { $('pushMsg').textContent = '실패: ' + e.message; }
+};
+function clearAll() { sentSig.clear(); store.clear(); pstore.clear(); vstore.clear(); draw(); $('notice').textContent = ''; }
+const SUB = '₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₒₓₙₘ', SUBN = '0123456789+-=()aeoxnm';
+const SUP = '⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿⁱ', SUPN = '0123456789+-=()ni';
+const B = ['', '', '', '']; // sub 시작/끝, sup 시작/끝
+const ONE = new Set(['H2','O2','N2','Cl2','F2','Br2','I2','S8','P4','O3']);
+function fmt(text) {
+  let t = String(text ?? '');
+  // 1) ^{..} ^x _{..} _x 표기
+  t = t.replace(/\^\{([^}]*)\}/g, (_, x) => B[2] + x + B[3]).replace(/\^([0-9]+[+\-]?|[+\-]|[A-Za-z])/g, (_, x) => B[2] + x + B[3]);
+  t = t.replace(/_\{([^}]*)\}/g, (_, x) => B[0] + x + B[1]).replace(/_([0-9]+|[a-z])/g, (_, x) => B[0] + x + B[1]);
+  // 2) 유니코드 아래/위 첨자 → 같은 표시 방식으로 통일
+  t = t.replace(new RegExp('[' + SUB + ']+', 'g'), m => B[0] + [...m].map(c => SUBN[SUB.indexOf(c)]).join('') + B[1]);
+  t = t.replace(new RegExp('[' + SUP + ']+', 'g'), m => B[2] + [...m].map(c => SUPN[SUP.indexOf(c)]).join('') + B[3]);
+  // 3) C6H12O6, H2O, Ca(OH)2 같은 화학식의 작은 숫자
+  t = t.replace(/(?<![A-Za-z])((?:[A-Z][a-z]?\d*|\((?:[A-Z][a-z]?\d*)+\)\d*)+)(?![A-Za-z])/g, (m) => {
+    if (!/\d/.test(m)) return m;
+    const groups = (m.match(/[A-Z][a-z]?|\(/g) || []).length;
+    if (groups < 2 && !ONE.has(m)) return m;
+    return m.replace(/(\d+)/g, B[0] + '$1' + B[1]);
+  });
+  // 4) 안전하게 이스케이프한 뒤 표식을 <sub>/<sup>으로
+  t = t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return t.replaceAll(B[0], '<sub>').replaceAll(B[1], '</sub>').replaceAll(B[2], '<sup>').replaceAll(B[3], '</sup>');
+}
+function draw() {
+  const box = $('results'); box.innerHTML = '';
+  $('hint').style.display = (store.size || pstore.size || vstore.size) ? 'none' : 'block';
+  $('clearBtn').style.display = (store.size || pstore.size || vstore.size) ? '' : 'none';
+  [...pstore.values()].forEach((t, i) => { const d = document.createElement('details'); d.className = 'item unk'; d.style.borderColor = '#3b82f6'; const sm = document.createElement('summary'); sm.textContent = '📖 Passage ' + (i + 1) + ' (tap to view)'; const pp = document.createElement('div'); pp.className = 'sub'; pp.style.whiteSpace = 'pre-wrap'; pp.innerHTML = fmt(t); d.append(sm, pp); box.appendChild(d); });
+  if (vstore.size) { const d = document.createElement('details'); d.className = 'item unk'; d.style.borderColor = '#a855f7'; d.open = true; const sm = document.createElement('summary'); sm.textContent = '📚 Vocabulary (' + vstore.size + ')'; d.appendChild(sm); vstore.forEach((m, w) => { const r = document.createElement('div'); r.className = 'sub'; r.innerHTML = fmt(w) + ' : ' + fmt(m); d.appendChild(r); }); box.appendChild(d); }
+  let bad = 0, ok = 0;
+  const num = it => { const n = parseInt(String(it.q).replace(/^\D+/, ''), 10); return isNaN(n) ? 1e9 : n; };
+  for (const [key, it] of [...store].sort((a, b) => num(a[1]) - num(b[1]))) { // 문제 번호순
+    const st = it.status || 'unanswered';
+    const cls = { correct: 'ok', wrong: 'bad', partial: 'unk', unanswered: 'unk', unreadable: 'unk' }[st] || 'unk';
+    const mark = { correct: '✅', wrong: '❌', partial: '🔶', unanswered: '💡', unreadable: '❓' }[st] || '❓';
+    if (st === 'correct') ok++; if (st === 'wrong') bad++;
+    const el = document.createElement('div'); el.className = 'item ' + cls + (flashKeys.has(key) ? ' flash' : '');
+    const m = document.createElement('div'); m.className = 'mark'; m.textContent = mark;
+    const b = document.createElement('div'); b.style.minWidth = 0; b.style.flex = '1';
+    const q = document.createElement('div'); q.className = 'q';
+    q.innerHTML = fmt(it.q) + (it.ask ? ' · ' + fmt(it.ask) : '') + (it.type === 'essay' ? ' <span class="chip">Essay</span>' : '') + (it.guess ? ' <span class="chip guess">⚠️ Not sure</span>' : '');
+    b.appendChild(q);
+    if (it.student_answer) { const sa = document.createElement('div'); sa.className = 'sub'; sa.innerHTML = 'Your answer: ' + fmt(it.student_answer); b.appendChild(sa); }
+    if (st === 'unreadable' && !it.correct_answer) { const u = document.createElement('div'); u.className = 'sub'; u.textContent = 'Couldn\'t read it. Move the paper closer.'; b.appendChild(u); }
+    if (it.correct_answer && st !== 'unreadable') {
+      const an = document.createElement('div'); an.className = 'ans ' + cls + ((it.type === 'essay' || it.correct_answer.length > 40) ? ' long' : '') + (it.type === 'matching' ? ' pairs' : '');
+      const lb = document.createElement('small'); lb.textContent = it.type === 'essay' ? 'Model answer' : (it.guess ? 'Unsure answer' : 'Answer');
+      const av = document.createElement('span'); av.innerHTML = fmt(it.correct_answer); an.append(lb, av); b.appendChild(an);
+    }
+    if (it.note) { const sd = document.createElement('div'); sd.className = 'sub'; sd.innerHTML = fmt(it.note); b.appendChild(sd); }
+    (it.words || []).filter(x => x && x.w).forEach(x => { const wd = document.createElement('div'); wd.className = 'sub'; wd.style.color = '#c4b5fd'; wd.innerHTML = '📚 ' + fmt(x.w) + ' : ' + fmt(x.m); b.appendChild(wd); });
+    if (it.read) { const dt = document.createElement('details'); dt.className = 'raw'; const sm = document.createElement('summary'); sm.textContent = 'Original text'; const rd = document.createElement('div'); rd.className = 'sub'; rd.innerHTML = fmt(it.read); dt.append(sm, rd); b.appendChild(dt); }
+    if ((it.seen || 1) > 1) { const sn = document.createElement('div'); sn.className = 'seen'; sn.textContent = '🔁 Rechecked · #' + it.seen; b.appendChild(sn); }
+    el.append(m, b); box.appendChild(el);
+  }
+  $('overall').textContent = !store.size ? '' : bad ? '❌ ' + bad : ok ? '🎉' : '';
+}
+
+// 메인 루프: 화면이 바뀐 뒤 잠깐 멈추면(손이 치워지면) 자동으로 확인
+setInterval(() => {
+  if (!video.videoWidth) return;
+  const cur = thumb();
+  const moving = diff(prev, cur) > 5; prev = cur;
+  stableCount = moving ? 0 : stableCount + 1;
+  if (busy) return;
+  if (!cfg.key) { setBadge('Set your API key'); return; }
+  if (stableCount < 2 || Date.now() - lastRun < 4000) return;
+  const changed = changedPct(lastSent, cur) > 0.25;
+  // 새 문제일 때만 확인. 확실하지 않으면 8초 간격으로 최대 3번. 확실하면 다시 확인하지 않음
+  const retry = needMore && tries < 3 && Date.now() - lastRun > 8000;
+  if (changed || retry) {
+    if (changed) tries = 0;
+    tries++; needMore = false;
+    lastSent = cur; lastRun = Date.now(); check();
+  }
+}, 400);
+function checkNow() { if (!busy && cfg.key && video.videoWidth) { lastRun = Date.now(); lastSent = thumb(); tries = 1; needMore = false; check(); } }
+video.addEventListener('click', checkNow);
+document.addEventListener('keydown', e => { if (e.code === 'Space' && !/INPUT|SELECT|BUTTON|SUMMARY/.test(e.target.tagName) && !$('dlg').open) { e.preventDefault(); checkNow(); } });
+
+async function startCam(deviceId) {
+  if (video.srcObject) video.srcObject.getTracks().forEach(t => t.stop());
+  const v = { width: { ideal: 3840 }, height: { ideal: 2160 } };
+  if (deviceId) v.deviceId = { exact: deviceId };
+  video.srcObject = await navigator.mediaDevices.getUserMedia({ video: v, audio: false });
+  prev = null; lastSent = null; stableCount = 0;
+  setBadge(cfg.key ? 'Ready – show your paper' : 'Set your API key');
+}
+async function listCams() {
+  const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+  const sel = $('camSel'); sel.innerHTML = '';
+  devs.forEach((d, i) => { const o = document.createElement('option'); o.value = d.deviceId; o.textContent = d.label || ('카메라 ' + (i + 1)); sel.appendChild(o); });
+  const cur = video.srcObject && video.srcObject.getVideoTracks()[0].getSettings().deviceId;
+  if (cur) sel.value = cur;
+}
+function applyZoom() { video.style.transform = 'scale(' + zoom + ')'; $('zv').textContent = zoom; $('zoom').value = zoom; localStorage.setItem('hw_zoom', zoom); prev = null; lastSent = null; }
+$('zoom').oninput = e => { zoom = parseFloat(e.target.value); applyZoom(); };
+applyZoom();
+$('camSel').onchange = async e => {
+  localStorage.setItem('hw_cam', e.target.value);
+  try { await startCam(e.target.value); $('err').textContent = ''; } catch (err) { $('err').textContent = 'Can\'t open this camera: ' + err.name; }
+};
+navigator.mediaDevices && (navigator.mediaDevices.ondevicechange = () => listCams());
+
+(async () => {
+  if (!cfg.key) $('dlg').showModal();
+  try {
+    const saved = localStorage.getItem('hw_cam');
+    try { await startCam(saved || undefined); } catch (e) { await startCam(); }
+    await listCams();
+    if (!saved) {
+      const ext = [...$('camSel').options].find(o => !/facetime|built-in|내장|integrated|internal|iphone|ipad|continuity/i.test(o.textContent));
+      if (ext && ext.value !== $('camSel').value) { $('camSel').value = ext.value; await startCam(ext.value); }
+    }
+  } catch (e) {
+    setBadge('Camera unavailable');
+    $('err').textContent = 'Please allow camera access. (' + e.name + ')';
+  }
+})();
+</script>
+</body>
+</html>
