@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="ko">
+<html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>숙제 확인 AI</title>
+<title>Homework Check AI</title>
 <style>
   :root { --ok:#16a34a; --bad:#dc2626; --unk:#d97706; --bg:#0f172a; --card:#1e293b; --tx:#e2e8f0; --mut:#94a3b8; }
   * { box-sizing:border-box; }
@@ -46,8 +46,8 @@
 </head>
 <body>
 <header>
-  <h1>📝 숙제 확인 AI</h1>
-  <div><label style="font-size:13px;color:#94a3b8;margin-right:6px">확대 <span id="zv">1</span>x <input type="range" id="zoom" min="1" max="4" step="0.25" value="1" style="vertical-align:middle;width:90px"></label><select id="camSel" title="카메라 선택" style="background:#334155;color:#e2e8f0;border:0;border-radius:8px;padding:8px;max-width:260px;margin-right:8px"></select><button class="ghost" id="settingsBtn">설정</button></div>
+  <h1>📝 Homework Check AI</h1>
+  <div><label style="font-size:13px;color:#94a3b8;margin-right:6px">Zoom <span id="zv">1</span>x <input type="range" id="zoom" min="1" max="4" step="0.25" value="1" style="vertical-align:middle;width:90px"></label><select id="camSel" title="Choose camera" style="background:#334155;color:#e2e8f0;border:0;border-radius:8px;padding:8px;max-width:260px;margin-right:8px"></select><label style="font-size:13px;color:#94a3b8;margin-right:8px"><input type="checkbox" id="live" style="vertical-align:middle"> Live</label><button class="ghost" id="settingsBtn">Settings</button></div>
 </header>
 <main>
   <section class="cam">
@@ -67,23 +67,24 @@
 
 <dialog id="dlg">
   <form method="dialog" id="form">
-    <label>API 키 – ChatGPT(OpenAI) 또는 Claude 키 (이 브라우저에만 저장돼요)</label>
+    <label>API key – OpenAI (ChatGPT) or Claude key (saved only in this browser)</label>
     <input type="password" id="key" placeholder="sk-ant-..." autocomplete="off">
-    <label>모델 (OpenAI 키면 gpt-4o 권장, Claude 키면 claude-sonnet-5-5)</label>
+    <label>Model (gpt-4o for an OpenAI key, claude-sonnet-5-5 for a Claude key)</label>
     <input type="text" id="model" value="gpt-4o">
-    <label>학년/과목 (선택, 정확도에 도움돼요)</label>
-    <input type="text" id="ctx" placeholder="예: 초5 수학">
-    <label style="display:block;margin-bottom:12px"><input type="checkbox" id="precise" style="width:auto;margin:0 6px 0 0"> 정밀 읽기 (멀리 있는 작은 글씨용 · 사진을 3장 보내서 비용이 조금 더 들어요)</label>
-    <label>⌚ 애플워치 알림 (ntfy 주제 이름 · 비워 두면 꺼짐)</label>
-    <input type="text" id="topic" placeholder="예: hw-3fa9c1..." autocomplete="off">
+    <label>Grade / subject (optional, improves accuracy)</label>
+    <input type="text" id="ctx" placeholder="e.g. Grade 11 Chemistry">
+    <label style="display:block;margin-bottom:12px"><input type="checkbox" id="precise" style="width:auto;margin:0 6px 0 0"> Precise reading (for small or far text · sends 3 images, costs a bit more)</label>
+    <label style="display:block;margin-bottom:12px"><input type="checkbox" id="viewer" style="width:auto;margin:0 6px 0 0"> Viewer mode – use this on the OTHER laptop: no camera, it shows the answers from your phone (needs the same secret name below)</label>
+    <label>⌚ Apple Watch alerts (ntfy topic name · leave empty to turn off)</label>
+    <input type="text" id="topic" placeholder="e.g. hw-3fa9c1..." autocomplete="off">
     <div class="row" style="justify-content:flex-start;margin-bottom:12px">
-      <button type="button" class="ghost" id="genTopic">새 비밀 이름 만들기</button>
-      <button type="button" class="ghost" id="testPush">알림 테스트</button>
+      <button type="button" class="ghost" id="genTopic">Make new secret name</button>
+      <button type="button" class="ghost" id="testPush">Test alert</button>
     </div>
     <div class="hint" id="pushMsg" style="font-size:12px;margin-bottom:10px"></div>
     <div class="row">
-      <button class="ghost" value="cancel">닫기</button>
-      <button id="save" value="ok">저장</button>
+      <button class="ghost" value="cancel">Close</button>
+      <button id="save" value="ok">Save</button>
     </div>
   </form>
 </dialog>
@@ -94,18 +95,23 @@ const video = $('video'), badge = $('badge');
 const cfg = {
   key: localStorage.getItem('hw_key') || '',
   model: localStorage.getItem('hw_model') || 'gpt-4o',
-  ctx: localStorage.getItem('hw_ctx') || '',
+  ctx: localStorage.getItem('hw_ctx') ?? 'Grade 11 Chemistry',
   topic: localStorage.getItem('hw_topic') || '',
-  precise: localStorage.getItem('hw_precise') !== '0'
+  precise: localStorage.getItem('hw_precise') !== '0',
+  viewer: localStorage.getItem('hw_viewer') === '1',
+  live: localStorage.getItem('hw_live') === '1'
 };
-$('key').value = cfg.key; $('model').value = cfg.model; $('ctx').value = cfg.ctx; $('topic').value = cfg.topic; $('precise').checked = cfg.precise;
+$('live').checked = cfg.live;
+$('live').onchange = e => { cfg.live = e.target.checked; localStorage.setItem('hw_live', cfg.live ? '1' : '0'); setBadge(cfg.live ? 'Live – reading continuously' : 'Ready – show your paper'); };
+$('key').value = cfg.key; $('model').value = cfg.model; $('ctx').value = cfg.ctx; $('topic').value = cfg.topic; $('precise').checked = cfg.precise; $('viewer').checked = cfg.viewer;
 $('settingsBtn').onclick = () => $('dlg').showModal();
 $('form').addEventListener('submit', e => {
   if (e.submitter && e.submitter.value === 'ok') {
     cfg.key = $('key').value.trim(); cfg.model = $('model').value.trim() || 'gpt-4o'; cfg.ctx = $('ctx').value.trim(); cfg.topic = $('topic').value.trim().replace(/[^A-Za-z0-9_-]/g, '');
-    localStorage.setItem('hw_topic', cfg.topic); cfg.precise = $('precise').checked; localStorage.setItem('hw_precise', cfg.precise ? '1' : '0');
+    localStorage.setItem('hw_topic', cfg.topic);
+    if ($('viewer').checked !== cfg.viewer) { localStorage.setItem('hw_viewer', $('viewer').checked ? '1' : '0'); setTimeout(() => location.reload(), 0); } cfg.precise = $('precise').checked; localStorage.setItem('hw_precise', cfg.precise ? '1' : '0');
     localStorage.setItem('hw_key', cfg.key); localStorage.setItem('hw_model', cfg.model); localStorage.setItem('hw_ctx', cfg.ctx);
-    setBadge(cfg.key ? 'Ready – show your paper' : 'Set your API key');
+    setBadge(cfg.key ? (cfg.live ? 'Live – reading continuously' : 'Ready – show your paper') : 'Set your API key');
   }
 });
 
@@ -167,10 +173,10 @@ function toB64(src, sx, sw, outW) { // src의 가로 sx~sx+sw 부분을 outW 폭
 }
 async function snapshot() { // 여러 장 중 가장 선명한 한 장 → 전체 + (정밀 모드면) 왼쪽/오른쪽 확대본
   let best = null, bs = -1;
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 6; i++) {
     const c = rawFrame(), sc = sharpness(c);
     if (sc > bs) { bs = sc; best = c; }
-    if (i < 3) await new Promise(r => setTimeout(r, 150));
+    if (i < 5) await new Promise(r => setTimeout(r, 150));
   }
   const W = best.width, big = Math.min(2048, Math.max(W, 1568));
   const imgs = [toB64(best, 0, W, Math.min(2048, Math.max(W, 1568)))];
@@ -181,27 +187,29 @@ async function snapshot() { // 여러 장 중 가장 선명한 한 장 → 전�
   return imgs;
 }
 
-const PROMPT = () => `카메라로 찍은 사진이야.${cfg.precise ? ' 이미지가 3장 오는데, 첫 장은 전체, 나머지 두 장은 같은 사진의 왼쪽/오른쪽 확대본이야(가운데는 겹쳐). 작은 글씨는 확대본에서 읽고, 겹친 부분의 같은 문제는 한 번만 적어.' : ''} ${cfg.ctx ? '(학년/과목: ' + cfg.ctx + ')' : ''}
-중요: JSON의 모든 문자열 값(ask, read, student_answer, correct_answer, note, words의 w와 m, passages, vocab)은 반드시 영어로만 써. 한국어(한글)는 한 글자도 쓰지 마. 사진 속 문제나 학생 답이 한국어여도 영어로 번역해서 적어. 설명(note)과 단어 뜻(m)도 영어로.
-너는 숙제 정답 도우미야. 사진에서 학생이 풀어야 하는 "진짜 문제"만 찾아서 답해줘. 군더더기 없이.
-규칙:
-0. 폰·모니터 화면을 찍은 사진일 수 있어. 화면 위의 앱 UI(상단 바, 진행 표시줄 '4 / 5', 힌트 보기, 뒤로/다음 버튼, 검색창, 시계, 배경에 비치는 글자)는 전부 무시하고 퀴즈 문제 본문과 보기만 읽어. 진행 표시 '4 / 5'는 4번 문제라는 뜻이야. 화면에 이미 초록색 표시나 정답 설명이 떠 있어도 그걸 믿지 말고 네가 직접 풀어서 답해. 화면에 비친 모아레나 반사 때문에 글자가 깨져 보이면 문맥으로 복원해.
-0-1. 화학 반응식은 정확히 읽어: 화살표(→, ⇌ 평형 화살표), 상태 기호 (g) (l) (s) (aq), 계수, 아래 첨자(N₂, H₂, NH₃), 'heat' 같은 항을 하나도 빠뜨리지 마. 평형·발열·흡열 문제는 르 샤틀리에 원리로 풀어.
-1. 제목, 안내문, 설명 문구, 광고, 사이트 이름은 문제가 아니야. items에 넣지 마. 보기(A, B, C…)도 따로 항목으로 만들지 말고 그 문제 안에 포함해.
-2. 문제 하나에 items 항목 하나. q에는 문제 번호만 적어(예: "2").
-3. ask: 이 문제가 무엇을 묻는지 영어로 한 줄 요약(10단어 이내). 예: "Which has the highest boiling point?"
-4. type: 보기 고르기는 "choice", 짝짓기(match, 드래그해서 연결하기)·순서 배열·분류는 "matching", 짧은 답은 "short", 서술형은 "essay".
-4-1. "matching"은 문제 전체를 items 하나로 해. correct_answer에는 왼쪽 항목(또는 빈칸)마다 한 줄씩 "word → definition" 형식으로 줄바꿈(\\n)해서 모두 적어(화면 순서 그대로, 정의는 원문 그대로). 정의 보기가 더 많으면 남는 것은 쓰지 마. 줄 순서는 반드시 왼쪽 항목이 화면에 놓인 순서(위에서 아래)를 그대로 따라. 보기(오른쪽/아래) 순서나 알파벳 순서로 바꾸지 마. 순서 배열은 "1. …" 줄로, 분류는 "group → items" 줄로 적어.
-5. correct_answer: 보기가 다 보이면 보기에 있는 것만 골라 글자와 내용을 적어(예: "E. H₂O"). 보기에 없는 답을 지어내지 마. 보기나 문제 일부가 안 보이거나 잘려도 포기하지 말고, 보이는 질문만으로 가장 가능성 높은 정답을 유추해서 적어(보기 글자는 모르면 내용만). 유추했거나 조금이라도 확신이 낮으면 guess를 true로 하고(화면에 '확실하지 않음'으로 표시돼), 확실할 때만 false로 해. short는 답만 간단히. essay는 모범 답안을 핵심만 2~4문장으로.
-6. 서술형에 학생이 쓴 답이 있으면 student_answer에 옮겨 적고, 핵심이 맞으면 "correct", 일부만 맞으면 "partial", 틀리면 "wrong"으로 하고 note에 빠진 핵심이나 고칠 점을 한 줄로 적어. 안 썼으면 "unanswered".
-7. status: "correct" | "wrong" | "partial" | "unanswered"(아직 안 적음) | "unreadable"(질문 자체를 한 글자도 못 읽음). 답이 안 보여도 질문을 읽었으면 유추해서 답하고 unreadable로 하지 마. student_answer는 학생이 적은 그대로, 없으면 "".
-8. read에는 문제 원문을 보기까지 그대로 옮겨 적어. 먼저 읽고 나서 풀어. 글씨가 흐려도 글자 모양과 문맥으로 최대한 추론해서 읽고, 추측했으면 note에 "흐려서 추정"이라고 적어. 학생의 손글씨 숫자 1/7, 0/6, 5/S는 문맥으로 판단하고 확신이 없으면 unreadable.
-9. 긴 글(지문)이 있으면 passages에 처음부터 끝까지 그대로 옮기고, 그 지문의 문제는 지문을 근거로 풀어.
-10. words: 학생이 모를 만한 핵심 단어만 문제당 최대 2개, 지문은 vocab에 최대 5개. {"w":"word","m":"simple English meaning"}. 제목·사이트·안내문의 단어와 쉬운 단어는 넣지 말고, 없으면 빈 배열.
-11. 화학식·수식의 아래 첨자와 위 첨자는 크기 차이가 중요해. 계수(2H₂O의 앞 2)와 아래 첨자(H₂O의 2), 지수(x²), 이온 전하(Fe³⁺)를 구분해서 ₂ ² 같은 유니코드나 _2 ^2 표기로 모든 필드에 적어. C6H12O6처럼 납작하게 쓰지 마.
-12. note는 틀렸거나 풀이가 꼭 필요할 때만 한 줄. 아니면 "". 문제가 하나도 안 보이면 items는 [].
-반드시 아래 JSON만 출력해 (설명, 코드블록 금지). 모든 값은 영어로만 (No Korean):
-{"passages":[""],"vocab":[{"w":"","m":""}],"items":[{"q":"","ask":"","type":"choice|matching|short|essay","read":"","student_answer":"","status":"correct|wrong|partial|unanswered|unreadable","correct_answer":"","guess":false,"note":"","words":[{"w":"","m":""}]}]}`;
+const PROMPT = () => `This is a camera photo.${cfg.precise ? ' You get 3 images: the first is the whole view, the other two are zoomed left/right halves of the same photo (they overlap in the middle). Read small text from the zoomed images and list a question in the overlap only once.' : ''} ${cfg.ctx ? '(Grade/subject: ' + cfg.ctx + ')' : ''}
+LANGUAGE: Write EVERY string value in the JSON (ask, read, student_answer, correct_answer, solution, note, w, m, passages, vocab) in English only. Never output any Korean (Hangul) characters. If the question or the student's answer is in Korean, translate it into English.
+You are a homework answer helper. Find only the real questions the student has to solve, and answer them. No extra words.
+Rules:
+0. The photo may show a phone or monitor screen. Ignore app UI (top bars, progress like '4 / 5', hint/back/next buttons, search boxes, clocks, reflections) and read only the question text and its options. A progress label '4 / 5' means this is question 4. Even if the screen already shows green marks or an explanation, do not trust it: solve it yourself. If moire or glare garbles letters, restore them from context.
+0-0. The homework is mostly Grade 11 Chemistry (Chem 11): moles and stoichiometry, gases, solutions, equilibrium, acids and bases, thermochemistry, kinetics, redox, organic basics. In solution, show formulas, units and significant figures, and balance equations step by step.
+0-1. Read chemical equations exactly: arrows (→, ⇌), state symbols (g) (l) (s) (aq), coefficients, subscripts (N₂, H₂, NH₃) and terms like 'heat'. Solve equilibrium / exothermic / endothermic questions with Le Chatelier's principle.
+1. Titles, instructions, descriptions, ads and site names are not questions; leave them out of items. Do not make answer options (A, B, C…) separate items; keep them inside their question.
+2. One item per question. q holds only the question number (e.g. "2").
+3. ask: one-line English summary of what the question asks (max 10 words), e.g. "Which has the highest boiling point?"
+4. type: multiple choice "choice"; matching (drag to connect), ordering or sorting "matching"; short answer "short"; written response "essay".
+4-1. A "matching" question is ONE item. In correct_answer write one line per left-side term (or blank) as "word → definition", separated by \\n, in screen order, definitions copied as written. Skip unused extra definitions. Ordering: "1. …" lines. Sorting: "group → items" lines.
+5. correct_answer: if all options are visible, pick only from them and give letter and content (e.g. "E. H₂O"); never invent an option. If options or part of the question are cut off, don't give up: infer the most likely answer from what is visible (content only if the letter is unknown). If you inferred it or are even slightly unsure, set guess to true; set false only when certain. short: answer only. essay: a model answer, key points only, 2–4 sentences.
+6. If the student wrote an answer to a written question, copy it to student_answer; status "correct" if the key point is right, "partial" if partly, "wrong" if wrong, with one line in note on what is missing or to fix. If nothing is written, "unanswered".
+7. status: "correct" | "wrong" | "partial" | "unanswered" (not answered yet) | "unreadable" (cannot read the question at all). If you can read the question, answer it even without a student answer; don't mark it unreadable. student_answer exactly as written, or "".
+8. read: copy the full question text including options, in English. Read first, then solve. If blurry, infer from letter shapes and context and write "blurry, inferred" in note. Judge handwritten 1/7, 0/6, 5/S from context; if unsure, unreadable.
+9. If there is a long reading passage, copy it fully into passages and answer its questions from the passage.
+10. words: at most 2 key words per question a student might not know; at most 5 in vocab for a passage. {"w":"word","m":"simple English meaning"}. No words from titles/sites/instructions, no easy words; empty array if none.
+11. Sub- and superscripts matter. Distinguish coefficients (the 2 in 2H₂O), subscripts (H₂O), exponents (x²) and ion charges (Fe³⁺); write them as Unicode (₂ ²) or _2 ^2 in every field. Never flatten like C6H12O6.
+11-1. solution: the step-by-step working that leads to correct_answer, in English. One short step per line separated by \\n (max 6 lines), e.g. the formula, the substitution, the calculation, then why the other options are wrong for choice questions. For essay questions leave it "". Never leave it empty when you give a correct_answer to a non-essay question.
+12. note only when wrong or a short explanation is really needed (one line), else "". If no question is visible, items is [].
+Output ONLY this JSON (no explanation, no code block). English only, no Korean:
+{"passages":[""],"vocab":[{"w":"","m":""}],"items":[{"q":"","ask":"","type":"choice|matching|short|essay","read":"","student_answer":"","status":"correct|wrong|partial|unanswered|unreadable","correct_answer":"","solution":"","guess":false,"note":"","words":[{"w":"","m":""}]}]}`;
 
 let busy = false, lastSent = null, prev = null, stableCount = 0, lastRun = 0, tries = 0, needMore = false;
 
@@ -216,7 +224,7 @@ async function check() {
       const res = await fetch('https://api.anthropic.com/v1/messages', {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-api-key': cfg.key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
-        body: JSON.stringify({ model: /^claude/.test(cfg.model) ? cfg.model : 'claude-sonnet-5-5', max_tokens: 4000,
+        body: JSON.stringify({ model: /^claude/.test(cfg.model) ? cfg.model : 'claude-sonnet-5-5', max_tokens: 8000,
           messages: [{ role: 'user', content: [
             ...imgs.map(d => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: d } })),
             { type: 'text', text: PROMPT() } ] }] })
@@ -228,7 +236,7 @@ async function check() {
       const res = await fetch('https://api.openai.com/v1/chat/completions', {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'authorization': 'Bearer ' + cfg.key },
-        body: JSON.stringify({ model: /^claude/.test(cfg.model) ? 'gpt-4o' : cfg.model, max_tokens: 4000,
+        body: JSON.stringify({ model: /^claude/.test(cfg.model) ? 'gpt-4o' : cfg.model, max_completion_tokens: 8000,
           response_format: { type: 'json_object' },
           messages: [{ role: 'user', content: [
             { type: 'text', text: PROMPT() },
@@ -238,12 +246,14 @@ async function check() {
       if (!res.ok) throw new Error(data.error?.message || ('HTTP ' + res.status));
       txt = data.choices[0].message.content;
     }
-    const json = JSON.parse(txt.slice(txt.indexOf('{'), txt.lastIndexOf('}') + 1));
+    let json;
+    try { json = JSON.parse(txt.slice(txt.indexOf('{'), txt.lastIndexOf('}') + 1)); }
+    catch { throw new Error('Could not read the AI reply (too long or cut off). Try again or turn off Precise reading.'); }
     render(json.items || [], json.passages || [], json.vocab || []);
     needMore = (json.items || []).some(it => it.guess || it.status === 'unreadable');
-    setBadge(needMore && tries < 3 ? 'Not sure – rechecking (' + tries + '/3)' : 'Done – waiting for a new question (click video or Space to recheck)');
+    setBadge(cfg.live ? 'Live – reading continuously' : needMore ? 'Not sure – will recheck slowly (#' + tries + ')' : 'Done – waiting for a new question (click video or Space to recheck)');
   } catch (e) {
-    $('err').textContent = 'Error: ' + e.message;
+    $('err').textContent = 'Error: ' + (e.message === 'Failed to fetch' ? 'Check your internet connection or API key.' : e.message);
     setBadge('Error');
   } finally { busy = false; }
 }
@@ -281,24 +291,21 @@ function render(items, passages = [], vocab = []) {
   items.forEach(it => {
     const text = it.read || it.q; if (!text) return;
     const k = findMatch(store, text, it.q);
-    if (k === null) { store.set('q' + (++uid), { ...it, seen: 1, t: Date.now() }); flashKeys.add('q' + uid); added++; }
+    if (k === null) { store.set('q' + (++uid), { ...it, seen: 1, t: Date.now() }); added++; }
     else {
       const old = store.get(k), same = sim(it.read || it.q, old.read || old.q);
-      // 한 번 확실하게 준 답은 고정. 확실하지 않았던 답만 새 답으로 바꿈
-      if (same >= 0.25 && old.correct_answer && !old.guess && old.status !== 'unreadable') { // 번호가 같아도 내용이 완전히 다르면 새 문제로 보고 바꿈
-        const wrote = it.student_answer && it.student_answer !== old.student_answer; // 학생이 새로 쓴 답은 반영
-        store.set(k, { ...old, ...(wrote ? { student_answer: it.student_answer, status: it.status, note: it.note } : {}), seen: (old.seen || 1) + 1, t: Date.now() });
-      }
+      // 이미 확실했던 답을 확실하지 않은 다른 읽기로 덮어쓰지 않음
+      if (it.guess && !old.guess && same < 0.5) store.set(k, { ...old, seen: (old.seen || 1) + 1, t: Date.now() });
       else store.set(k, { ...it, read: same >= 0.5 ? (old.read || it.read) : it.read, seen: (old.seen || 1) + 1, t: Date.now() });
       flashKeys.add(k);
     }
   });
-  pushChanges();
+  pushChanges(); syncOut();
   const changed = before !== JSON.stringify([[...store], [...pstore], [...vstore]]);
   if (changed) draw();
   const nothing = !items.length && !passages.length;
   $('notice').textContent = nothing ? '⚠️ No question found in view (the list above is kept)' : '';
-  if (added) document.querySelector('.item.flash, #results > :last-child')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  if (added) $('panel').scrollTo({ top: $('panel').scrollHeight, behavior: 'smooth' });
 }
 
 // ===== 애플워치(아이폰 알림) 전송: ntfy =====
@@ -312,7 +319,7 @@ function toPlain(t) { // 화학식·지수를 알림용 유니코드(₂ ²)로
 async function ntfy(title, message) {
   const res = await fetch('https://ntfy.sh/', { method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ topic: cfg.topic, title, message: message.slice(0, 900), priority: 4, tags: ['pencil2'] }) });
-  if (!res.ok) throw new Error('알림 서버 오류 ' + res.status);
+  if (!res.ok) throw new Error('Alert server error ' + res.status);
 }
 function pushChanges() {
   const lines = [];
@@ -331,12 +338,45 @@ function pushChanges() {
   }
   if (lines.length) ntfy('Homework answers (' + lines.length + ')', lines.join('\n')).catch(e => { $('err').textContent = 'Watch alert failed: ' + e.message; });
 }
-$('genTopic').onclick = () => { const a = new Uint8Array(12); crypto.getRandomValues(a); $('topic').value = 'hw-' + [...a].map(b => b.toString(16).padStart(2, '0')).join(''); $('pushMsg').textContent = '이 이름을 아이폰 ntfy 앱에서 "구독(+)"하세요. 이름을 아는 사람만 알림을 볼 수 있으니 남에게 알려주지 마세요.'; };
+$('genTopic').onclick = () => { const a = new Uint8Array(12); crypto.getRandomValues(a); $('topic').value = 'hw-' + [...a].map(b => b.toString(16).padStart(2, '0')).join(''); $('pushMsg').textContent = 'Subscribe (+) to this name in the ntfy app on your iPhone. Anyone who knows the name can see alerts, so keep it private.'; };
 $('testPush').onclick = async () => {
-  const tp = $('topic').value.trim().replace(/[^A-Za-z0-9_-]/g, ''); if (!tp) { $('pushMsg').textContent = '먼저 주제 이름을 만들어 주세요.'; return; }
-  cfg.topic = tp; try { await ntfy('숙제 확인 AI', '✅ Test notification. If you see this on your watch, it works!'); $('pushMsg').textContent = '테스트 알림을 보냈어요. 아이폰/워치를 확인하세요.'; } catch (e) { $('pushMsg').textContent = '실패: ' + e.message; }
+  const tp = $('topic').value.trim().replace(/[^A-Za-z0-9_-]/g, ''); if (!tp) { $('pushMsg').textContent = 'Make a topic name first.'; return; }
+  cfg.topic = tp; try { await ntfy('Homework Check AI', '✅ Test notification. If you see this on your watch, it works!'); $('pushMsg').textContent = 'Test alert sent. Check your iPhone / watch.'; } catch (e) { $('pushMsg').textContent = 'Failed: ' + e.message; }
 };
-function clearAll() { sentSig.clear(); store.clear(); pstore.clear(); vstore.clear(); draw(); $('notice').textContent = ''; }
+// ===== 다른 노트북과 화면 공유 (ntfy 비밀 이름 + '-sync') =====
+const SID = Math.random().toString(36).slice(2, 6), syncSig = new Map();
+function syncPost(obj) {
+  fetch('https://ntfy.sh/', { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ topic: cfg.topic + '-sync', message: JSON.stringify(obj), priority: 1 }) }).catch(() => {});
+}
+function syncOut() {
+  if (!cfg.topic || cfg.viewer) return;
+  for (const [k, it] of store) {
+    const slim = { q: it.q, ask: it.ask, type: it.type, read: String(it.read || '').slice(0, 700), student_answer: it.student_answer, status: it.status, correct_answer: it.correct_answer, solution: String(it.solution || '').slice(0, 1200), guess: it.guess, note: it.note, words: (it.words || []).slice(0, 2) };
+    const sig = JSON.stringify(slim);
+    if (syncSig.get(k) === sig) continue;
+    syncSig.set(k, sig);
+    let msg = { k: SID + k, it: { ...slim, seen: it.seen } };
+    if (JSON.stringify(msg).length > 3800) { msg.it.read = msg.it.read.slice(0, 150); msg.it.solution = msg.it.solution.slice(0, 600); }
+    syncPost(msg);
+  }
+}
+function startViewer() {
+  document.querySelector('.cam').style.display = 'none';
+  document.querySelector('main').style.gridTemplateColumns = '1fr'; document.querySelector('main').style.height = 'auto';
+  $('camSel').style.display = 'none'; $('zoom').parentElement.style.display = 'none'; $('live').parentElement.style.display = 'none';
+  $('hint').innerHTML = 'Viewer mode: waiting for answers from your phone…<br>On the phone, use the same secret name in Settings.';
+  if (!cfg.topic) { $('notice').textContent = 'Enter the secret name in Settings (the same one as on your phone).'; return; }
+  const es = new EventSource('https://ntfy.sh/' + encodeURIComponent(cfg.topic) + '-sync/sse?since=12h');
+  es.onopen = () => { $('notice').textContent = ''; };
+  es.onerror = () => { $('notice').textContent = 'Reconnecting…'; };
+  es.onmessage = ev => {
+    let m; try { const d = JSON.parse(ev.data); if (d.event && d.event !== 'message') return; m = JSON.parse(d.message); } catch { return; }
+    if (m.clear) { store.clear(); pstore.clear(); vstore.clear(); draw(); return; }
+    if (m.k && m.it) { store.set(m.k, { ...m.it, t: Date.now() }); flashKeys = new Set([m.k]); draw(); $('panel').scrollTo({ top: $('panel').scrollHeight, behavior: 'smooth' }); }
+  };
+}
+function clearAll() { if (cfg.topic && !cfg.viewer) syncPost({ clear: 1 }); syncSig.clear(); sentSig.clear(); store.clear(); pstore.clear(); vstore.clear(); draw(); $('notice').textContent = ''; }
 const SUB = '₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₒₓₙₘ', SUBN = '0123456789+-=()aeoxnm';
 const SUP = '⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿⁱ', SUPN = '0123456789+-=()ni';
 const B = ['', '', '', '']; // sub 시작/끝, sup 시작/끝
@@ -367,8 +407,7 @@ function draw() {
   [...pstore.values()].forEach((t, i) => { const d = document.createElement('details'); d.className = 'item unk'; d.style.borderColor = '#3b82f6'; const sm = document.createElement('summary'); sm.textContent = '📖 Passage ' + (i + 1) + ' (tap to view)'; const pp = document.createElement('div'); pp.className = 'sub'; pp.style.whiteSpace = 'pre-wrap'; pp.innerHTML = fmt(t); d.append(sm, pp); box.appendChild(d); });
   if (vstore.size) { const d = document.createElement('details'); d.className = 'item unk'; d.style.borderColor = '#a855f7'; d.open = true; const sm = document.createElement('summary'); sm.textContent = '📚 Vocabulary (' + vstore.size + ')'; d.appendChild(sm); vstore.forEach((m, w) => { const r = document.createElement('div'); r.className = 'sub'; r.innerHTML = fmt(w) + ' : ' + fmt(m); d.appendChild(r); }); box.appendChild(d); }
   let bad = 0, ok = 0;
-  const num = it => { const n = parseInt(String(it.q).replace(/^\D+/, ''), 10); return isNaN(n) ? 1e9 : n; };
-  for (const [key, it] of [...store].sort((a, b) => num(a[1]) - num(b[1]))) { // 문제 번호순
+  for (const [key, it] of store) {
     const st = it.status || 'unanswered';
     const cls = { correct: 'ok', wrong: 'bad', partial: 'unk', unanswered: 'unk', unreadable: 'unk' }[st] || 'unk';
     const mark = { correct: '✅', wrong: '❌', partial: '🔶', unanswered: '💡', unreadable: '❓' }[st] || '❓';
@@ -386,6 +425,7 @@ function draw() {
       const lb = document.createElement('small'); lb.textContent = it.type === 'essay' ? 'Model answer' : (it.guess ? 'Unsure answer' : 'Answer');
       const av = document.createElement('span'); av.innerHTML = fmt(it.correct_answer); an.append(lb, av); b.appendChild(an);
     }
+    if (it.solution && st !== 'unreadable') { const dt = document.createElement('details'); dt.className = 'raw'; dt.open = true; const sm = document.createElement('summary'); sm.textContent = 'Solution steps'; const sl = document.createElement('div'); sl.className = 'sub'; sl.style.whiteSpace = 'pre-line'; sl.innerHTML = fmt(it.solution); dt.append(sm, sl); b.appendChild(dt); }
     if (it.note) { const sd = document.createElement('div'); sd.className = 'sub'; sd.innerHTML = fmt(it.note); b.appendChild(sd); }
     (it.words || []).filter(x => x && x.w).forEach(x => { const wd = document.createElement('div'); wd.className = 'sub'; wd.style.color = '#c4b5fd'; wd.innerHTML = '📚 ' + fmt(x.w) + ' : ' + fmt(x.m); b.appendChild(wd); });
     if (it.read) { const dt = document.createElement('details'); dt.className = 'raw'; const sm = document.createElement('summary'); sm.textContent = 'Original text'; const rd = document.createElement('div'); rd.className = 'sub'; rd.innerHTML = fmt(it.read); dt.append(sm, rd); b.appendChild(dt); }
@@ -403,10 +443,14 @@ setInterval(() => {
   stableCount = moving ? 0 : stableCount + 1;
   if (busy) return;
   if (!cfg.key) { setBadge('Set your API key'); return; }
-  if (stableCount < 2 || Date.now() - lastRun < 4000) return;
-  const changed = changedPct(lastSent, cur) > 0.25;
-  // 새 문제일 때만 확인. 확실하지 않으면 8초 간격으로 최대 3번. 확실하면 다시 확인하지 않음
-  const retry = needMore && tries < 3 && Date.now() - lastRun > 8000;
+  if (stableCount < (cfg.live ? 1 : 2) || Date.now() - lastRun < (cfg.live ? 1500 : 4000)) return;
+  const changed = changedPct(lastSent, cur) > 0.45;
+  if (cfg.live && (changed || Date.now() - lastRun >= 2500)) { // Live: keep reading the view nonstop
+    if (changed) tries = 0;
+    lastSent = cur; lastRun = Date.now(); check(); return;
+  }
+  // 새 문제일 때만 확인. 확실하지 않으면 15초 간격으로 확실해질 때까지 계속. 확실하면 다시 확인하지 않음
+  const retry = needMore && Date.now() - lastRun > 15000;
   if (changed || retry) {
     if (changed) tries = 0;
     tries++; needMore = false;
@@ -422,13 +466,14 @@ async function startCam(deviceId) {
   const v = { width: { ideal: 3840 }, height: { ideal: 2160 } };
   if (deviceId) v.deviceId = { exact: deviceId };
   video.srcObject = await navigator.mediaDevices.getUserMedia({ video: v, audio: false });
+  try { await video.srcObject.getVideoTracks()[0].applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch (e) {} // 지원하는 카메라만 연속 초점
   prev = null; lastSent = null; stableCount = 0;
-  setBadge(cfg.key ? 'Ready – show your paper' : 'Set your API key');
+  setBadge(cfg.key ? (cfg.live ? 'Live – reading continuously' : 'Ready – show your paper') : 'Set your API key');
 }
 async function listCams() {
   const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
   const sel = $('camSel'); sel.innerHTML = '';
-  devs.forEach((d, i) => { const o = document.createElement('option'); o.value = d.deviceId; o.textContent = d.label || ('카메라 ' + (i + 1)); sel.appendChild(o); });
+  devs.forEach((d, i) => { const o = document.createElement('option'); o.value = d.deviceId; o.textContent = d.label || ('Camera ' + (i + 1)); sel.appendChild(o); });
   const cur = video.srcObject && video.srcObject.getVideoTracks()[0].getSettings().deviceId;
   if (cur) sel.value = cur;
 }
@@ -442,6 +487,7 @@ $('camSel').onchange = async e => {
 navigator.mediaDevices && (navigator.mediaDevices.ondevicechange = () => listCams());
 
 (async () => {
+  if (cfg.viewer) { startViewer(); if (!cfg.topic) $('dlg').showModal(); return; }
   if (!cfg.key) $('dlg').showModal();
   try {
     const saved = localStorage.getItem('hw_cam');
